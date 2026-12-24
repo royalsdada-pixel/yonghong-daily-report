@@ -1167,24 +1167,28 @@ async function exportGroupWord(entryIds) {
       insideHorizontal: { style: d.BorderStyle.SINGLE, size: 1, color: "B8C8C0" },
       insideVertical: { style: d.BorderStyle.SINGLE, size: 1, color: "B8C8C0" }
     };
-    const makeCell = (text, header = false) => new d.TableCell({
-      width: { size: header ? 16 : 16, type: d.WidthType.PERCENTAGE },
+    // 依內容重要性分配欄寬，避免六欄平均分配造成設備名稱與備註擠在一起。
+    const itemColumnWidths = [7, 25, 13, 11, 12, 32];
+    const makeCell = (text, header = false, columnIndex = 0) => new d.TableCell({
+      width: { size: itemColumnWidths[columnIndex] || 16, type: d.WidthType.PERCENTAGE },
       shading: header ? { fill: "245B45", type: d.ShadingType.CLEAR } : undefined,
-      margins: { top: 90, bottom: 90, left: 80, right: 80 },
+      margins: { top: 150, bottom: 150, left: 110, right: 110 },
+      verticalAlign: d.VerticalAlign.CENTER,
       children: [new d.Paragraph({
-        alignment: d.AlignmentType.CENTER,
-        children: [new d.TextRun({ text: String(text ?? ""), bold: header, size: header ? 17 : 16, font: "Microsoft JhengHei", color: header ? "FFFFFF" : "263A36" })]
+        alignment: columnIndex === 5 && !header ? d.AlignmentType.LEFT : d.AlignmentType.CENTER,
+        spacing: { before: 20, after: 20, line: 260 },
+        children: [new d.TextRun({ text: String(text ?? ""), bold: header, size: header ? 19 : 18, font: "Microsoft JhengHei", color: header ? "FFFFFF" : "263A36" })]
       })]
     });
     const itemRows = [
-      new d.TableRow({ tableHeader: true, children: ["項次","施工項目／規格","施工方式","數量","狀態","點位／備註"].map(x => makeCell(x, true)) }),
+      new d.TableRow({ tableHeader: true, children: ["項次","施工項目／規格","施工方式","數量","狀態","點位／備註"].map((x, i) => makeCell(x, true, i)) }),
       ...entries.map((entry, index) => new d.TableRow({ children: [
-        makeCell(index + 1),
-        makeCell((entry.equipment_name || "") + (entry.equipment_spec ? "／" + entry.equipment_spec : "")),
-        makeCell(entry.work_type || ""),
-        makeCell(String(entry.quantity ?? "") + " " + (entry.unit || "")),
-        makeCell(entry.status || ""),
-        makeCell([entry.point_name, entry.notes].filter(Boolean).join("／") || " ")
+        makeCell(index + 1, false, 0),
+        makeCell((entry.equipment_name || "") + (entry.equipment_spec ? "／" + entry.equipment_spec : ""), false, 1),
+        makeCell(entry.work_type || "", false, 2),
+        makeCell(String(entry.quantity ?? "") + " " + (entry.unit || ""), false, 3),
+        makeCell(entry.status || "", false, 4),
+        makeCell([entry.point_name, entry.notes].filter(Boolean).join("／") || " ", false, 5)
       ] }))
     ];
     children.push(new d.Table({ rows: itemRows, width: { size: 100, type: d.WidthType.PERCENTAGE }, borders: border }));
@@ -1215,7 +1219,9 @@ async function exportGroupWord(entryIds) {
           new d.TextRun({ text: "工程／施工場所：" + (first.site_name || "") + "　施工日期：" + (first.work_date || ""), size: 17, font: "Microsoft JhengHei", color: "667873" })
         ] }));
         const cells = [];
-        for (const photo of pagePhotos) {
+        for (let photoIndex = 0; photoIndex < pagePhotos.length; photoIndex++) {
+          const photo = pagePhotos[photoIndex];
+          const isFullWidth = pagePhotos.length === 1 || (pagePhotos.length % 2 === 1 && photoIndex === pagePhotos.length - 1);
           const categoryLabel = photo.category === "before" ? "施工前照片" : photo.category === "after" ? "施工後照片" : "既有未分類照片";
           const cellChildren = [new d.Paragraph({ alignment: d.AlignmentType.CENTER, spacing: { after: 70 }, children: [
             new d.TextRun({ text: categoryLabel, bold: true, size: 19, font: "Microsoft JhengHei", color: photo.category === "before" ? "9A681D" : "14564B" })
@@ -1229,7 +1235,10 @@ async function exportGroupWord(entryIds) {
             const imageType = detectWordImageType(bytes, response.headers.get("content-type"));
             if (!imageType) throw new Error("目前僅支援 JPG/JPEG 或 PNG");
             const prepared = await prepareWordImage(bytes, imageType.mimeType);
-            const scale = Math.min(250 / prepared.dimensions.width, 185 / prepared.dimensions.height, 1);
+            // 兩欄照片放大至 330×240；單張／最後一張獨立列則放大至 460×340。
+            const maxImageWidth = isFullWidth ? 460 : 330;
+            const maxImageHeight = isFullWidth ? 340 : 240;
+            const scale = Math.min(maxImageWidth / prepared.dimensions.width, maxImageHeight / prepared.dimensions.height, 1);
             const dimensions = {
               width: Math.max(1, Math.round(prepared.dimensions.width * scale)),
               height: Math.max(1, Math.round(prepared.dimensions.height * scale))
@@ -1251,19 +1260,17 @@ async function exportGroupWord(entryIds) {
           ] }));
           if (pointLabel) cellChildren.push(new d.Paragraph({ children: [new d.TextRun({ text: pointLabel, size: 15, font: "Microsoft JhengHei", color: "667873" })] }));
           cells.push(new d.TableCell({
-            width: { size: 50, type: d.WidthType.PERCENTAGE },
-            margins: { top: 100, bottom: 100, left: 120, right: 120 },
+            width: { size: isFullWidth ? 100 : 50, type: d.WidthType.PERCENTAGE },
+            margins: { top: 150, bottom: 150, left: 160, right: 160 },
+            verticalAlign: d.VerticalAlign.CENTER,
             children: cellChildren
           }));
         }
-        while (cells.length < 4) cells.push(new d.TableCell({
-          width: { size: 50, type: d.WidthType.PERCENTAGE },
-          children: [new d.Paragraph({ children: [new d.TextRun({ text: " ", size: 16 })] })]
-        }));
-        const photoRows = [
-          new d.TableRow({ children: cells.slice(0, 2) }),
-          new d.TableRow({ children: cells.slice(2, 4) })
-        ];
+        // 依實際照片數量建立列，不再硬塞空白儲存格；奇數張時最後一張使用整列寬度。
+        const photoRows = [];
+        for (let rowStart = 0; rowStart < cells.length; rowStart += 2) {
+          photoRows.push(new d.TableRow({ children: cells.slice(rowStart, rowStart + 2) }));
+        }
         children.push(new d.Table({ rows: photoRows, width: { size: 100, type: d.WidthType.PERCENTAGE }, borders: border }));
       }
     }
