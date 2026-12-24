@@ -1235,7 +1235,8 @@ async function exportGroupWord(entryIds) {
               throw new Error("照片下載失敗：" + (downloaded.error?.message || "Storage 未回傳檔案"));
             }
             const bytes = new Uint8Array(await downloaded.data.arrayBuffer());
-            const imageType = detectWordImageType(bytes, response.headers.get("content-type"));
+            // Storage SDK 回傳的是 Blob，沒有 fetch Response.headers；內容類型應從 Blob.type 讀取。
+            const imageType = detectWordImageType(bytes, downloaded.data.type);
             if (!imageType) throw new Error("目前僅支援 JPG/JPEG 或 PNG");
             const prepared = await prepareWordImage(bytes, imageType.mimeType);
             // 兩欄照片放大至 330×240；單張／最後一張獨立列則放大至 460×340。
