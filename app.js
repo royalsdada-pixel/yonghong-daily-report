@@ -1167,16 +1167,18 @@ async function exportGroupWord(entryIds) {
       insideHorizontal: { style: d.BorderStyle.SINGLE, size: 1, color: "B8C8C0" },
       insideVertical: { style: d.BorderStyle.SINGLE, size: 1, color: "B8C8C0" }
     };
-    // 依內容重要性分配欄寬，避免六欄平均分配造成設備名稱與備註擠在一起。
-    const itemColumnWidths = [7, 25, 13, 11, 12, 32];
+    // A4 直式扣除左右邊界後的可用寬度為 10466 DXA。
+    // 使用固定 DXA 欄寬與 columnWidths，避免 iOS Word 將百分比欄寬壓縮成直排。
+    const pageContentWidth = 10466;
+    const itemColumnWidths = [700, 2600, 1250, 1000, 1100, 3816];
     const makeCell = (text, header = false, columnIndex = 0) => new d.TableCell({
-      width: { size: itemColumnWidths[columnIndex] || 16, type: d.WidthType.PERCENTAGE },
+      width: { size: itemColumnWidths[columnIndex] || 1000, type: d.WidthType.DXA },
       shading: header ? { fill: "245B45", type: d.ShadingType.CLEAR } : undefined,
       margins: { top: 150, bottom: 150, left: 110, right: 110 },
       verticalAlign: d.VerticalAlign.CENTER,
       children: [new d.Paragraph({
         alignment: columnIndex === 5 && !header ? d.AlignmentType.LEFT : d.AlignmentType.CENTER,
-        spacing: { before: 20, after: 20, line: 260 },
+        spacing: { before: 20, after: 20, line: 280 },
         children: [new d.TextRun({ text: String(text ?? ""), bold: header, size: header ? 19 : 18, font: "Microsoft JhengHei", color: header ? "FFFFFF" : "263A36" })]
       })]
     });
@@ -1191,7 +1193,7 @@ async function exportGroupWord(entryIds) {
         makeCell([entry.point_name, entry.notes].filter(Boolean).join("／") || " ", false, 5)
       ] }))
     ];
-    children.push(new d.Table({ rows: itemRows, width: { size: 100, type: d.WidthType.PERCENTAGE }, borders: border }));
+    children.push(new d.Table({ rows: itemRows, width: { size: pageContentWidth, type: d.WidthType.DXA }, columnWidths: itemColumnWidths, layout: d.TableLayoutType.FIXED, borders: border }));
     children.push(new d.Paragraph({ spacing: { before: 260, after: 80 }, children: [
       new d.TextRun({ text: "施工項目共 " + entries.length + " 項", size: 17, color: "667873", font: "Microsoft JhengHei" })
     ] }));
@@ -1227,11 +1229,12 @@ async function exportGroupWord(entryIds) {
             new d.TextRun({ text: categoryLabel, bold: true, size: 19, font: "Microsoft JhengHei", color: photo.category === "before" ? "9A681D" : "14564B" })
           ] })];
           try {
-            const signed = await supabaseClient.storage.from(PHOTO_BUCKET).createSignedUrl(photo.path, 600);
-            if (signed.error || !signed.data?.signedUrl) throw new Error(signed.error?.message || "無法取得照片連結");
-            const response = await fetch(signed.data.signedUrl);
-            if (!response.ok) throw new Error("照片下載失敗：HTTP " + response.status);
-            const bytes = new Uint8Array(await response.arrayBuffer());
+            // 使用 Supabase Storage SDK 直接下載 Blob，避免 iOS Safari 對簽名 URL 的跨來源 fetch 偶發回報 Load failed。
+            const downloaded = await supabaseClient.storage.from(PHOTO_BUCKET).download(photo.path);
+            if (downloaded.error || !downloaded.data) {
+              throw new Error("照片下載失敗：" + (downloaded.error?.message || "Storage 未回傳檔案"));
+            }
+            const bytes = new Uint8Array(await downloaded.data.arrayBuffer());
             const imageType = detectWordImageType(bytes, response.headers.get("content-type"));
             if (!imageType) throw new Error("目前僅支援 JPG/JPEG 或 PNG");
             const prepared = await prepareWordImage(bytes, imageType.mimeType);
@@ -1260,7 +1263,8 @@ async function exportGroupWord(entryIds) {
           ] }));
           if (pointLabel) cellChildren.push(new d.Paragraph({ children: [new d.TextRun({ text: pointLabel, size: 15, font: "Microsoft JhengHei", color: "667873" })] }));
           cells.push(new d.TableCell({
-            width: { size: isFullWidth ? 100 : 50, type: d.WidthType.PERCENTAGE },
+            width: { size: isFullWidth ? pageContentWidth : pageContentWidth / 2, type: d.WidthType.DXA },
+            columnSpan: isFullWidth ? 2 : 1,
             margins: { top: 150, bottom: 150, left: 160, right: 160 },
             verticalAlign: d.VerticalAlign.CENTER,
             children: cellChildren
@@ -1271,7 +1275,7 @@ async function exportGroupWord(entryIds) {
         for (let rowStart = 0; rowStart < cells.length; rowStart += 2) {
           photoRows.push(new d.TableRow({ children: cells.slice(rowStart, rowStart + 2) }));
         }
-        children.push(new d.Table({ rows: photoRows, width: { size: 100, type: d.WidthType.PERCENTAGE }, borders: border }));
+        children.push(new d.Table({ rows: photoRows, width: { size: pageContentWidth, type: d.WidthType.DXA }, columnWidths: [pageContentWidth / 2, pageContentWidth / 2], layout: d.TableLayoutType.FIXED, borders: border }));
       }
     }
     children.push(new d.Paragraph({ spacing: { before: 220 }, children: [
